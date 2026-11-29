@@ -68,7 +68,8 @@ def generate_question(subject, topic, math_type=None):
     mastery = get_mastery_level(stats["correct"], stats["attempted"])
     difficulty_instruction = DIFFICULTY_INSTRUCTIONS[mastery]
 
-    subject_line = f"Subject: {subject}" + (f" ({math_type})" if math_type else "")
+    subject_line = f"Subject: {subject}" + \
+        (f" ({math_type})" if math_type else "")
     level_line = f"\n{MATH_LEVEL_INSTRUCTIONS[math_type]}" if math_type else ""
 
     prompt = f"""Create ONE multiple-choice quiz question for an MYP (IB Middle Years Programme) student.
@@ -177,9 +178,11 @@ def run_quiz(subject, topic, math_type=None):
             use_lifeline = input(
                 "\nWant to use a 50/50? This removes two wrong options. (y/n): ").strip().lower()
             if use_lifeline == "y":
-                wrong_letters = [l for l in ("A", "B", "C", "D") if l != q["correct"]]
+                wrong_letters = [l for l in (
+                    "A", "B", "C", "D") if l != q["correct"]]
                 removed = set(random.sample(wrong_letters, 2))
-                remaining = [l for l in ("A", "B", "C", "D") if l not in removed]
+                remaining = [l for l in (
+                    "A", "B", "C", "D") if l not in removed]
                 print("\n50/50 used! Remaining options:")
                 for l in remaining:
                     print(f"{l}: {q[l]}")

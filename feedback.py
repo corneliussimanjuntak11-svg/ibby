@@ -12,6 +12,11 @@ model = ChatAnthropic(model="claude-haiku-4-5-20251001")
 
 END_MARKER = "END"
 
+REMINDER = (
+    "Reminder: this feedback is guidance only. Your final work must be your own, "
+    "and if you use AI help in your assignment, acknowledge it as your school and the IB require."
+)
+
 
 def read_draft():
     """
@@ -208,11 +213,12 @@ def get_task():
         # choice "1": loop round and ask for the task again
 
 
-def review_choice(draft, task):
+def review_choice(draft, task, show_reminder=False):
     """
     Shows the draft and task back to the student and asks what to do next.
     Keeps asking until they type 1, 2, 3 or 4, and returns that choice.
     If input ends (e.g. Ctrl-D), returns "4" so nothing is sent.
+    If show_reminder is True, the academic honesty reminder is shown too.
     """
     print("\n=== Check before sending ===")
     print("\nYour draft:")
@@ -220,6 +226,9 @@ def review_choice(draft, task):
     print(draft)
     print("-" * 40)
     print(f"\nTask: {task if task else '(none — skipped)'}")
+
+    if show_reminder:
+        print(f"\n{REMINDER}")
 
     print("\nWhat would you like to do?")
     print("1. Send it for feedback")
@@ -250,8 +259,11 @@ def handle_feedback():
     task, terms = result
 
     # Review step: nothing is sent to Claude until the student chooses 1.
+    # The reminder is shown only the first time the review screen appears.
+    reminder_shown = False
     while True:
-        choice = review_choice(draft, task)
+        choice = review_choice(draft, task, show_reminder=not reminder_shown)
+        reminder_shown = True
         if choice == "1":
             break
         if choice == "2":
@@ -302,6 +314,7 @@ def handle_feedback():
 
     print("\n=== Feedback on your draft ===\n")
     print(feedback)
+    print(f"\n{REMINDER}")
 
 
 def main():

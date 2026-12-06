@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Ibby{% endblock %} · ibby</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="logo" href="{{ url_for('home') }}" style="text-decoration: none;">ibby</a>
+      <nav class="menu" aria-label="Main menu">
+        {% for endpoint, label in menu %}
+          {% if endpoint in built_pages %}
+            <a href="{{ url_for(endpoint) }}"
+               class="{% if request.endpoint == endpoint %}active{% endif %}"
+               {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ label }}</a>
+          {% else %}
+            <span class="soon" title="Coming soon">{{ label }}</span>
+          {% endif %}
+        {% endfor %}
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    {% block content %}{% endblock %}
+  </main>
+
+  <script>
+    // While Claude is working, show a "please wait" message and stop double clicks.
+    document.querySelectorAll("form").forEach(function (form) {
+      form.addEventListener("submit", function () {
+        form.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+        var note = form.querySelector(".working");
+        if (note) { note.hidden = false; }
+      });
+    });
+  </script>
+</body>
+</html>

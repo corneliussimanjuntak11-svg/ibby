@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Explain{% endblock %}
+
+{# Shows the message and/or explanations under whichever form was used. #}
+{% macro show_results() %}
+  {% if message %}
+    <p class="message" role="status">{{ message }}</p>
+  {% endif %}
+  {% if results %}
+    {% if results|length > 1 %}<p class="found">Found {{ results|length }} command terms:</p>{% endif %}
+    {% for term, explanation in results %}
+      <article class="result">
+        <h3>{{ term }}</h3>
+        <div class="claude-text">{{ explanation }}</div>
+      </article>
+    {% endfor %}
+  {% endif %}
+{% endmacro %}
+
+{% block content %}
+<h1>Command terms</h1>
+<p class="lead">Find out what a question is really asking you to do.</p>
+
+<section class="card">
+  <h2>Paste a question or task</h2>
+  <form method="post" action="{{ url_for('explain') }}">
+    <input type="hidden" name="action" value="paste">
+    <label for="text">Your question or task</label>
+    <textarea id="text" name="text" rows="4" autocomplete="off"
+      placeholder="Example: EVALUATE the impact of migration on cities.">{{ pasted_text }}</textarea>
+    <button type="submit">Find command terms</button>
+    <p class="working" hidden>Working on it… this can take a few seconds.</p>
+  </form>
+  {% if active_form == "paste" %}{{ show_results() }}{% endif %}
+</section>
+
+<section class="card">
+  <h2>Look up one term</h2>
+  <form method="post" action="{{ url_for('explain') }}">
+    <input type="hidden" name="action" value="lookup">
+    <label for="term">Command term</label>
+    <input id="term" name="term" list="term-list" autocomplete="off"
+      placeholder="Type or choose, e.g. explain" value="{{ lookup_text }}">
+    <datalist id="term-list">
+      {% for t in terms %}<option value="{{ t }}">{% endfor %}
+    </datalist>
+    <button type="submit">Explain this term</button>
+    <p class="working" hidden>Working on it… this can take a few seconds.</p>
+  </form>
+  {% if active_form == "lookup" %}{{ show_results() }}{% endif %}
+</section>
+{% endblock %}

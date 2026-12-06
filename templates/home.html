@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+
+{% set descriptions = {
+  "quiz": "Practise with questions that adapt to your level.",
+  "planner": "Break a big goal into weekly steps.",
+  "explain": "Understand what a command term is asking you to do.",
+  "feedback": "Get specific feedback on your draft.",
+} %}
+
+{% block content %}
+<section class="home-hero">
+  <h1>Hi, what do you want to work on?</h1>
+  <p style="max-width: 36rem; margin: 0 auto;">ibby is your curious and intelligent AI buddy that helps you explore ideas, solve problems, and create amazing solutions. Always here to learn with you and support your journey.</p>
+</section>
+
+<section class="home-cards" aria-label="Choose a tool">
+  {% for endpoint, label in menu %}
+    {% if endpoint in built_pages %}
+      <a class="home-card" href="{{ url_for(endpoint) }}">
+        <h2>{{ label }}</h2>
+        <p>{{ descriptions[endpoint] }}</p>
+      </a>
+    {% else %}
+      <div class="home-card soon" aria-disabled="true">
+        <h2>{{ label }}</h2>
+        <p>{{ descriptions[endpoint] }}</p>
+        <span class="badge">Coming soon</span>
+      </div>
+    {% endif %}
+  {% endfor %}
+</section>
+{% endblock %}

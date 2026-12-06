@@ -18,7 +18,12 @@
 {% endmacro %}
 
 {% block content %}
-<h1>Command terms</h1>
+<div class="page-title">
+  <img class="mascot mascot-md"
+       src="{{ url_for('static', filename='images/explain.png') }}"
+       alt="ibby the owl reading a book" width="110" height="88">
+  <h1>Command terms</h1>
+</div>
 <p class="lead">Find out what a question is really asking you to do.</p>
 
 <section class="card">
@@ -29,7 +34,12 @@
     <textarea id="text" name="text" rows="4" autocomplete="off"
       placeholder="Example: EVALUATE the impact of migration on cities.">{{ pasted_text }}</textarea>
     <button type="submit">Find command terms</button>
-    <p class="working" hidden>Working on it… this can take a few seconds.</p>
+    <p class="working" hidden>
+      <img class="mascot mascot-sm"
+           src="{{ url_for('static', filename='images/thinking.png') }}"
+           alt="ibby the owl thinking" width="90" height="78">
+      <span>Working on it… this can take a few seconds.</span>
+    </p>
   </form>
   {% if active_form == "paste" %}{{ show_results() }}{% endif %}
 </section>
@@ -45,7 +55,12 @@
       {% for t in terms %}<option value="{{ t }}">{% endfor %}
     </datalist>
     <button type="submit">Explain this term</button>
-    <p class="working" hidden>Working on it… this can take a few seconds.</p>
+    <p class="working" hidden>
+      <img class="mascot mascot-sm"
+           src="{{ url_for('static', filename='images/thinking.png') }}"
+           alt="ibby the owl thinking" width="90" height="78">
+      <span>Working on it… this can take a few seconds.</span>
+    </p>
   </form>
   {% if active_form == "lookup" %}{{ show_results() }}{% endif %}
 </section>

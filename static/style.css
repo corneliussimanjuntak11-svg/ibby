@@ -108,7 +108,15 @@ button {
 button:hover { background: var(--accent-dark); }
 button:disabled { opacity: 0.6; cursor: wait; }
 
-.working { color: var(--muted); font-style: italic; margin: 0.6rem 0 0; }
+.working {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  color: var(--muted);
+  font-style: italic;
+  margin: 0.8rem 0 0;
+}
+.working[hidden] { display: none; }
 
 /* Messages and results */
 .message {
@@ -195,4 +203,66 @@ a.home-card:hover, a.home-card:focus-visible {
   .home-hero { padding-top: 2.5rem; }
   .home-hero h1 { font-size: 1.8rem; }
   .home-cards { grid-template-columns: 1fr; }
+}
+
+/* ---------- ibby the owl (mascot) ----------
+   Reusable on any page:
+     <img class="mascot mascot-md" src="..." alt="ibby the owl ...">
+   Sizes:      mascot-lg (170px), mascot-md (110px), mascot-sm (90px)
+   Placement:  mascot-center (centred on its own line)
+   Title row:  wrap an image + <h1> in <div class="page-title"> */
+.mascot {
+  display: block;
+  height: auto;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+.mascot-lg { width: 170px; }
+.mascot-md { width: 110px; }
+.mascot-sm { width: 90px; }
+.mascot-center { margin: 0 auto 1rem; }
+
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 1.6rem 0 0.4rem;
+}
+.page-title h1 { margin: 0; }
+
+/* Narrow screens: smaller owls so the text still has room. */
+@media (max-width: 640px) {
+  .mascot-lg { width: 130px; }
+  .mascot-md { width: 80px; }
+  .mascot-sm { width: 70px; }
+  .page-title { gap: 0.7rem; }
+}
+
+/* ---------- Home page owl ----------
+   .mascot-swap   outer box (size and centring)
+   .mascot-lively inner box that stacks the two pictures
+   .swap-default / .swap-hover: two stacked pictures that fade on hover */
+.mascot-swap {
+  display: block;
+  position: relative;
+}
+.mascot-lively {
+  display: grid;
+}
+.mascot-lively > .mascot {
+  grid-area: 1 / 1;             /* both pictures in the same spot */
+  align-self: end;              /* line their feet up */
+  justify-self: center;
+  transition: opacity 0.35s ease;
+}
+.mascot-lively > .swap-default { width: 100%; }
+.mascot-lively > .swap-hover   { width: 120%; max-width: none; opacity: 0; }
+.mascot-swap:hover .swap-default { opacity: 0; }
+.mascot-swap:hover .swap-hover   { opacity: 1; }
+
+/* People who turned off motion in their settings see no movement. */
+@media (prefers-reduced-motion: reduce) {
+  .mascot-lively > .mascot { transition: none; }
+  .home-card { transition: none; }
+  a.home-card:hover, a.home-card:focus-visible { transform: none; }
 }

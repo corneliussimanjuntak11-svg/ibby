@@ -10,6 +10,16 @@
 
 {% block content %}
 <section class="home-hero">
+  <div class="mascot-swap mascot-lg mascot-center">
+    <div class="mascot-lively">
+      <img class="mascot swap-default"
+           src="{{ url_for('static', filename='images/wave.png') }}"
+           alt="ibby the owl waving" width="170" height="143">
+      <img class="mascot swap-hover" aria-hidden="true"
+           src="{{ url_for('static', filename='images/celebrate.png') }}"
+           alt="ibby the owl celebrating" width="204" height="131">
+    </div>
+  </div>
   <h1>Hi, what do you want to work on?</h1>
   <p style="max-width: 36rem; margin: 0 auto;">ibby is your curious and intelligent AI buddy that helps you explore ideas, solve problems, and create amazing solutions. Always here to learn with you and support your journey.</p>
 </section>

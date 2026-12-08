@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+{% block title %}Feedback{% endblock %}
+
+{# Hidden fields that carry the draft and task to the next step.
+   They live only inside this page — nothing is saved anywhere. #}
+{% macro carry(draft, task, reminder_shown) %}
+  <input type="hidden" name="draft" value="{{ draft }}">
+  <input type="hidden" name="task" value="{{ task }}">
+  <input type="hidden" name="reminder_shown" value="{{ '1' if reminder_shown else '0' }}">
+{% endmacro %}
+
+{# One button = one small form, so we always know which button was pressed. #}
+{% macro button(action, label, draft, task, reminder_shown, style="") %}
+  <form method="post" action="{{ url_for('feedback') }}" class="button-form">
+    <input type="hidden" name="action" value="{{ action }}">
+    {{ carry(draft, task, reminder_shown) }}
+    <button type="submit" class="{{ style }}">{{ label }}</button>
+  </form>
+{% endmacro %}
+
+{% macro problem(lines) %}
+  <div class="problem" role="alert">
+    <img class="mascot mascot-sm"
+         src="{{ url_for('static', filename='images/error.png') }}"
+         alt="ibby the owl looking puzzled" width="90" height="85">
+    <div>
+      {% for line in lines %}<p>{{ line }}</p>{% endfor %}
+    </div>
+  </div>
+{% endmacro %}
+
+{% macro task_help() %}
+  <p class="hint">Optional — leave it empty (or type “skip”) to skip. Write the command term in CAPITAL LETTERS.<br>
+  Example: MYP Individuals and Societies (Geography): EXPLAIN why many people move from villages to cities.</p>
+{% endmacro %}
+
+{% block content %}
+<div class="page-title">
+  <img class="mascot mascot-md"
+       src="{{ url_for('static', filename='images/feedback.png') }}"
+       alt="ibby the owl holding a pencil and a checklist" width="110" height="80">
+  <h1>Draft feedback</h1>
+</div>
+<p class="lead">Get two strengths and three next steps for your own draft. Ibby never rewrites it or gives a grade.</p>
+
+{# ---------- Step 1: write ---------- #}
+{% if step == "write" %}
+<section class="card">
+  {% if message %}{{ problem([message]) }}{% endif %}
+  <form method="post" action="{{ url_for('feedback') }}">
+    <input type="hidden" name="action" value="check">
+    <input type="hidden" name="reminder_shown" value="0">
+
+    <label for="draft">Your draft</label>
+    <p class="hint">Paste your draft here, not the task.<br>
+    Example: ‘Many people move to cities because there are more jobs…’</p>
+    <textarea id="draft" name="draft" rows="10" autocomplete="off">{{ draft }}</textarea>
+
+    <label for="task" class="spaced">Task</label>
+    {{ task_help() }}
+    <input id="task" name="task" type="text" autocomplete="off" value="{{ task }}">
+
+    <button type="submit">Next: check my draft</button>
+  </form>
+</section>
+
+{# ---------- Retype / change the task ---------- #}
+{% elif step == "retask" %}
+<section class="card">
+  <form method="post" action="{{ url_for('feedback') }}">
+    <input type="hidden" name="action" value="check_task">
+    <input type="hidden" name="draft" value="{{ draft }}">
+    <input type="hidden" name="reminder_shown" value="{{ '1' if reminder_shown else '0' }}">
+    <label for="task">Task</label>
+    {{ task_help() }}
+    <input id="task" name="task" type="text" autocomplete="off" value="{{ task }}" autofocus>
+    <button type="submit">Next</button>
+  </form>
+  {{ button("cancel", "Cancel", "", "", False, "secondary") }}
+</section>
+
+{# ---------- Re-enter the draft ---------- #}
+{% elif step == "redraft" %}
+<section class="card">
+  <form method="post" action="{{ url_for('feedback') }}">
+    <input type="hidden" name="action" value="redraft_done">
+    <input type="hidden" name="previous_draft" value="{{ draft }}">
+    <input type="hidden" name="task" value="{{ task }}">
+    <input type="hidden" name="reminder_shown" value="{{ '1' if reminder_shown else '0' }}">
+    <label for="draft">Your draft</label>
+    <p class="hint">Paste your draft here, not the task. You can edit the text below or replace it.</p>
+    <textarea id="draft" name="draft" rows="10" autocomplete="off" autofocus>{{ draft }}</textarea>
+    <button type="submit">Next</button>
+  </form>
+</section>
+
+{# ---------- Command-term check found a problem ---------- #}
+{% elif step == "term_problem" %}
+<section class="card">
+  {{ problem(problem_lines) }}
+  <p><strong>Your task:</strong> {{ task }}</p>
+  <p class="hint">Available command terms: {{ available }}</p>
+  <h2>What would you like to do?</h2>
+  <div class="choices">
+    {{ button("retask", "1. Retype the task", draft, task, reminder_shown) }}
+    {{ button("continue_without", "2. Continue without a command term", draft, task, reminder_shown, "secondary") }}
+    {{ button("cancel", "3. Cancel", "", "", False, "secondary") }}
+  </div>
+</section>
+
+{# ---------- Review before sending ---------- #}
+{% elif step == "review" %}
+<section class="card">
+  <h2>Check before sending</h2>
+  {% if message %}<p class="message" role="status">{{ message }}</p>{% endif %}
+
+  <h3>Your draft</h3>
+  <div class="draft-box">{{ draft }}</div>
+
+  <h3>Task</h3>
+  <p>{{ task if task else "(none — skipped)" }}</p>
+
+  {% if not reminder_shown %}
+    <p class="reminder">{{ reminder }}</p>
+  {% endif %}
+
+  <h2>What would you like to do?</h2>
+  <div class="choices">
+    <form method="post" action="{{ url_for('feedback') }}" class="button-form">
+      <input type="hidden" name="action" value="send">
+      {{ carry(draft, task, True) }}
+      <button type="submit">1. Send it for feedback</button>
+      <p class="working" hidden>
+        <img class="mascot mascot-sm"
+             src="{{ url_for('static', filename='images/thinking.png') }}"
+             alt="ibby the owl thinking" width="90" height="78">
+        <span>Working on it… this can take a few seconds.</span>
+      </p>
+    </form>
+    {{ button("redraft", "2. Re-enter my draft", draft, task, True, "secondary") }}
+    {{ button("retask", "3. Change the task", draft, task, True, "secondary") }}
+    {{ button("cancel", "4. Cancel", "", "", False, "secondary") }}
+  </div>
+</section>
+
+{# ---------- Feedback ---------- #}
+{% elif step == "result" %}
+<section class="card">
+  <h2>Feedback on your draft</h2>
+  <div class="claude-text">{{ feedback_text|claude_markdown }}</div>
+  <p class="reminder">{{ reminder }}</p>
+  <p><a class="button-link" href="{{ url_for('feedback') }}">Get feedback on another draft</a></p>
+</section>
+
+{# ---------- Something went wrong / not IB ---------- #}
+{% elif step == "error" %}
+<section class="card">
+  {{ problem([message]) }}
+  <div class="choices">
+    {% if can_retry %}
+    <form method="post" action="{{ url_for('feedback') }}" class="button-form">
+      <input type="hidden" name="action" value="send">
+      {{ carry(draft, task, True) }}
+      <button type="submit">Try again</button>
+      <p class="working" hidden>
+        <img class="mascot mascot-sm"
+             src="{{ url_for('static', filename='images/thinking.png') }}"
+             alt="ibby the owl thinking" width="90" height="78">
+        <span>Working on it… this can take a few seconds.</span>
+      </p>
+    </form>
+    {% endif %}
+    {{ button("retask", "Change the task", draft, task, True, "secondary") }}
+    {{ button("cancel", "Start again", "", "", False, "secondary") }}
+  </div>
+</section>
+
+{# ---------- Cancelled ---------- #}
+{% elif step == "cancelled" %}
+<section class="card">
+  <p class="message" role="status">Cancelled — nothing was sent.</p>
+  <p><a class="button-link" href="{{ url_for('feedback') }}">Start again</a></p>
+</section>
+{% endif %}
+{% endblock %}

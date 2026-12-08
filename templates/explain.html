@@ -11,7 +11,7 @@
     {% for term, explanation in results %}
       <article class="result">
         <h3>{{ term }}</h3>
-        <div class="claude-text">{{ explanation }}</div>
+        <div class="claude-text">{{ explanation|claude_markdown }}</div>
       </article>
     {% endfor %}
   {% endif %}

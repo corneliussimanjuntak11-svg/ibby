@@ -132,8 +132,86 @@ button:disabled { opacity: 0.6; cursor: wait; }
   margin-top: 1.1rem;
   padding-top: 1rem;
 }
-/* Claude's text keeps its own line breaks. */
-.claude-text { white-space: pre-wrap; }
+/* Claude's text, with headings, bold and lists. */
+.claude-text > :first-child { margin-top: 0; }
+.claude-text > :last-child { margin-bottom: 0; }
+.claude-text h1, .claude-text h2, .claude-text h3, .claude-text h4 {
+  font-size: 1.1rem;
+  margin: 1.2rem 0 0.4rem;
+  letter-spacing: 0;
+}
+.claude-text h1 { font-size: 1.25rem; }
+.claude-text p { margin: 0 0 0.8rem; }
+.claude-text ul, .claude-text ol { margin: 0 0 0.8rem; padding-left: 1.4rem; }
+.claude-text li { margin-bottom: 0.4rem; }
+.claude-text strong { font-weight: 700; }
+.claude-text hr { border: none; border-top: 1px solid var(--line); margin: 1.2rem 0; }
+.claude-text code {
+  background: var(--bg);
+  border-radius: 4px;
+  padding: 0.05rem 0.3rem;
+  font-size: 0.9em;
+}
+
+/* ---------- Feedback page ---------- */
+.hint { color: var(--muted); font-size: 0.9rem; margin: 0 0 0.5rem; }
+label.spaced { margin-top: 1.2rem; }
+
+.problem {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  background: var(--note-bg);
+  border-left: 4px solid var(--note-line);
+  border-radius: 8px;
+  padding: 0.8rem 1rem;
+  margin: 0 0 1rem;
+}
+.problem p { margin: 0.2rem 0; }
+
+.draft-box {
+  white-space: pre-wrap;        /* keep the student's own line breaks */
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.8rem 1rem;
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.reminder {
+  background: var(--accent-tint);
+  border-left: 4px solid var(--accent);
+  border-radius: 6px;
+  padding: 0.7rem 1rem;
+  margin: 1.2rem 0;
+}
+
+.choices { display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; }
+.button-form { margin: 0; }
+button.secondary {
+  background: var(--card);
+  color: var(--accent);
+  border: 2px solid var(--accent);
+}
+button.secondary:hover { background: var(--accent-tint); }
+
+.button-link {
+  display: inline-block;
+  margin-top: 0.4rem;
+  padding: 0.6rem 1.4rem;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+.button-link:hover { background: var(--accent-dark); }
+
+@media (max-width: 640px) {
+  .problem { flex-direction: column; align-items: flex-start; }
+  .choices, .choices .button-form, .choices button { width: 100%; }
+}
 
 /* ---------- Home page ---------- */
 .home-hero {

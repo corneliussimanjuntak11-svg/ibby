@@ -447,3 +447,77 @@ button.answer:hover { background: var(--accent-tint); border-color: var(--accent
 @media (max-width: 640px) {
   .owl-message { flex-direction: column; align-items: flex-start; }
 }
+
+/* ---------- Planner page ---------- */
+.message.success { background: var(--accent-tint); border-left-color: var(--accent); }
+.big-date { font-size: 1.2rem; font-weight: 600; }
+.section-title { margin-top: 2rem; }
+.empty { color: var(--muted); }
+
+.plan-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.plan-head h3 { font-size: 1.2rem; margin: 0; letter-spacing: 0; }
+.plan-meta { color: var(--muted); margin: 0.2rem 0 0; font-size: 0.9rem; }
+.plan-new { border-color: var(--accent); }
+
+button.small { margin-top: 0; padding: 0.35rem 0.9rem; font-size: 0.85rem; }
+button.danger { background: #b42318; }
+button.danger:hover { background: #8f1c13; }
+.danger-card { border-color: #f1b8b2; }
+
+.progress-bar {
+  height: 0.55rem;
+  background: var(--bg);
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 0.9rem 0 0.4rem;
+}
+.progress-bar span { display: block; height: 100%; background: var(--accent); }
+
+.checklist { list-style: none; padding: 0; margin: 0.6rem 0 0; }
+.checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.9rem;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--line);
+}
+button.tick {
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  margin: 0.1rem 0 0;
+  padding: 0;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  background: var(--card);
+  color: #fff;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+button.tick:hover { background: var(--accent-tint); }
+.checklist li.done button.tick { background: var(--accent); }
+.checklist li.done .step-title { text-decoration: line-through; color: var(--muted); }
+
+.step { min-width: 0; }
+.step-title { font-weight: 600; margin: 0; }
+.step-meta { color: var(--muted); font-size: 0.85rem; margin: 0.1rem 0 0; }
+.step-desc { margin-top: 0.3rem; font-size: 0.95rem; }
+.overdue {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0 0.5rem;
+  border-radius: 4px;
+  background: #fdecea;
+  color: #b42318;
+  font-weight: 600;
+  font-size: 0.8rem;
+}
+
+@media (max-width: 640px) {
+  .plan-head { flex-direction: column; }
+}

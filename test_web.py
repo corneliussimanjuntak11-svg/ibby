@@ -32,6 +32,9 @@ class IbbyTestCase(unittest.TestCase):
             "generate_question": web.generate_question,
             "generate_hint": web.generate_hint,
             "record_result": web.record_result,
+            "load_plans": web.load_plans,
+            "save_plans": web.save_plans,
+            "generate_milestones_raw": web.generate_milestones_raw,
         }
         web._quizzes.clear()
         self.set_guardrail(True)
@@ -128,9 +131,10 @@ class LayoutTests(IbbyTestCase):
             self.assertIn(f"<h2>{label}</h2>", page)
         # Built pages are clickable cards; the others say "Use the terminal version".
         self.assertIn('<a class="home-card" href="/quiz">', page)
+        self.assertIn('<a class="home-card" href="/planner">', page)
         self.assertIn('<a class="home-card" href="/explain">', page)
         self.assertIn('<a class="home-card" href="/feedback">', page)
-        self.assertEqual(page.count("Use the terminal version</span>"), 1)
+        self.assertEqual(page.count("Use the terminal version</span>"), 0)
 
     def test_menu_shows_all_four_pages(self):
         page = self.text(self.get("/explain"))
@@ -611,6 +615,224 @@ class QuizTests(IbbyTestCase):
         r = self.post("/quiz", {"action": "start", **self.START}, origin="http://evil.example")
         self.assertEqual(r.status_code, 403)
         self.assertEqual(self.calls, [])
+
+
+def future(days):
+    from datetime import date, timedelta
+    return (date.today() + timedelta(days=days)).isoformat()
+
+
+FAKE_MILESTONES = """```json
+[
+  {"title": "Research", "description": "Read **two** sources <script>x</script>", "estimated_hours": 3, "due_date": "%s"},
+  {"title": "Write draft", "description": "Write the first draft", "estimated_hours": 4, "due_date": "%s"}
+]
+```"""
+
+
+class PlannerTests(IbbyTestCase):
+    GOAL = "Finish my Science lab report"
+
+    def setUp(self):
+        super().setUp()
+        # A fake plans.json kept in memory — the real file is never touched.
+        self.stored = []
+        web.load_plans = lambda: __import__("copy").deepcopy(self.stored)
+        def fake_save(plans):
+            self.stored = __import__("copy").deepcopy(plans)
+        web.save_plans = fake_save
+        self.set_plan_reply(FAKE_MILESTONES % (future(7), future(14)))
+
+    def set_plan_reply(self, raw):
+        web.generate_milestones_raw = lambda goal, deadline: self._record(
+            "generate_milestones_raw", (goal, deadline), raw)
+
+    def create(self, goal=None, deadline=None):
+        return self.text(self.post("/planner", {
+            "action": "create", "goal": self.GOAL if goal is None else goal,
+            "deadline": future(30) if deadline is None else deadline}))
+
+    def add_plan(self, goal=None, completed=(False, False), overdue=False):
+        self.stored.append({
+            "goal": goal or self.GOAL,
+            "deadline": future(30),
+            "milestones": [
+                {"title": "Research", "description": "d1", "estimated_hours": 3,
+                 "due_date": "2020-01-01" if overdue else future(7), "completed": completed[0]},
+                {"title": "Write draft", "description": "d2", "estimated_hours": 4,
+                 "due_date": future(14), "completed": completed[1]},
+            ],
+        })
+
+    # ----- page -----
+
+    def test_page_shows_owl_and_form(self):
+        page = self.text(self.get("/planner"))
+        self.assertIn("images/planner.png", page)
+        self.assertIn('aria-current="page">Planner</a>', page)
+        self.assertIn("You don't have any saved plans yet", page)
+
+    def test_menu_planner_is_clickable(self):
+        page = self.text(self.get("/explain"))
+        self.assertIn('<a href="/planner"', page)
+        self.assertNotIn('class="soon"', page)
+
+    # ----- creating a plan -----
+
+    def test_non_ib_goal_is_refused(self):
+        self.set_guardrail(False)
+        page = self.create(goal="Plan my birthday party")
+        self.assertIn("ibby only plans IB-related goals", page)
+        self.assertIn("images/error.png", page)
+        self.assertEqual(self.claude_calls(), ["is_ib_related"])
+        self.assertEqual(self.stored, [])
+
+    def test_unclear_goal(self):
+        self.set_guardrail(None)
+        page = self.create()
+        self.assertIn("could you rephrase it", page)
+
+    def test_invalid_date(self):
+        for bad in ("5/5/2027", "banana", "31 February 2027"):
+            page = self.create(deadline=bad)
+            self.assertIn("I couldn&#39;t understand that date", page)
+            self.assertIn("images/error.png", page)
+        self.assertEqual(self.calls, [], "a bad date must not cost an API call")
+
+    def test_past_date(self):
+        for past in ("2020-01-01", __import__("datetime").date.today().isoformat()):
+            page = self.create(deadline=past)
+            self.assertIn("That deadline needs to be in the future", page)
+        self.assertEqual(self.calls, [])
+
+    def test_empty_fields(self):
+        page = self.create(goal="  ")
+        self.assertIn("Please type both a goal and a deadline.", page)
+        self.assertEqual(self.calls, [])
+
+    def test_natural_date_is_confirmed(self):
+        page = self.create(deadline="May 5th 2099")
+        self.assertIn("Got it: May 5th, 2099. Is that right?", page)
+        self.assertIn('name="deadline_iso" value="2099-05-05"', page)
+        self.assertEqual(self.stored, [], "nothing is saved before Yes")
+
+    def test_no_change_date_goes_back_to_form(self):
+        page = self.text(self.post("/planner", {"action": "change_date", "goal": self.GOAL, "deadline_iso": "2099-05-05"}))
+        self.assertIn('value="2099-05-05"', page)
+        self.assertIn('value="%s"' % self.GOAL, page)
+
+    def test_successful_plan(self):
+        deadline = future(30)
+        page = self.text(self.post("/planner", {"action": "generate", "goal": self.GOAL, "deadline_iso": deadline}))
+        self.assertIn("Plan saved!", page)
+        self.assertIn("now has 2 weekly milestones", page)
+        self.assertEqual(self.calls, [("generate_milestones_raw", (self.GOAL, deadline))])
+        # Saved like create_plan(): goal, deadline, milestones all not completed.
+        self.assertEqual(len(self.stored), 1)
+        plan = self.stored[0]
+        self.assertEqual((plan["goal"], plan["deadline"]), (self.GOAL, deadline))
+        self.assertEqual([m["completed"] for m in plan["milestones"]], [False, False])
+        # Shown as a checklist, with Claude's text through the safe Markdown function.
+        self.assertIn("0/2 done", page)
+        self.assertIn("<strong>two</strong>", page)
+        self.assertNotIn("<script>x", page)
+        self.assertIn('aria-pressed="false"', page)
+
+    def test_unreadable_plan_offers_retry_and_saves_nothing(self):
+        self.set_plan_reply("Sorry, here is some prose instead of JSON.")
+        page = self.text(self.post("/planner", {"action": "generate", "goal": self.GOAL, "deadline_iso": future(30)}))
+        self.assertIn("couldn&#39;t read that as a valid milestone plan", page)
+        self.assertIn("Try generating the plan again", page)
+        self.assertEqual(self.stored, [])
+
+    def test_claude_error_is_friendly(self):
+        def broken(goal, deadline):
+            raise RuntimeError("SECRET-INTERNAL-DETAIL")
+        web.generate_milestones_raw = broken
+        page = self.text(self.post("/planner", {"action": "generate", "goal": self.GOAL, "deadline_iso": future(30)}))
+        self.assertIn("couldn&#39;t reach Claude", page)
+        self.assertNotIn("SECRET-INTERNAL-DETAIL", page)
+        self.assertEqual(self.stored, [])
+
+    def test_generate_rejects_past_date(self):
+        page = self.text(self.post("/planner", {"action": "generate", "goal": self.GOAL, "deadline_iso": "2020-01-01"}))
+        self.assertIn("please fill in the form again", page)
+        self.assertEqual(self.calls, [])
+
+    # ----- ticking steps -----
+
+    def test_ticking_a_step(self):
+        self.add_plan()
+        r = self.post("/planner", {"action": "toggle", "plan": "1", "goal": self.GOAL, "milestone": "2"})
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual([m["completed"] for m in self.stored[0]["milestones"]], [False, True])
+        page = self.text(self.get("/planner"))
+        self.assertIn("1/2 done", page)
+        self.assertIn('aria-pressed="true"', page)
+        # Ticking again un-ticks it, like mark_milestone.
+        self.post("/planner", {"action": "toggle", "plan": "1", "goal": self.GOAL, "milestone": "2"})
+        self.assertEqual([m["completed"] for m in self.stored[0]["milestones"]], [False, False])
+
+    def test_tick_refused_if_plans_changed(self):
+        self.add_plan(goal="Another goal")
+        page = self.text(self.post("/planner", {"action": "toggle", "plan": "1", "goal": self.GOAL, "milestone": "1"}))
+        self.assertIn("Your plans changed", page)
+        self.assertEqual([m["completed"] for m in self.stored[0]["milestones"]], [False, False])
+
+    def test_tick_bad_numbers(self):
+        self.add_plan()
+        for plan, step in (("9", "1"), ("1", "9"), ("x", "1")):
+            page = self.text(self.post("/planner", {"action": "toggle", "plan": plan, "goal": self.GOAL, "milestone": step}))
+            self.assertIn("Your plans changed", page)
+
+    def test_overdue_label(self):
+        self.add_plan(overdue=True)
+        self.assertIn("OVERDUE", self.text(self.get("/planner")))
+        self.stored = []
+        self.add_plan(overdue=True, completed=(True, False))
+        self.assertNotIn("OVERDUE —", self.text(self.get("/planner")))
+
+    # ----- deleting -----
+
+    def test_delete_asks_first(self):
+        self.add_plan()
+        page = self.text(self.post("/planner", {"action": "delete", "plan": "1", "goal": self.GOAL}))
+        self.assertIn("Are you sure you want to delete", page)
+        self.assertIn(self.GOAL, page)
+        self.assertEqual(len(self.stored), 1, "nothing is deleted before Yes")
+
+    def test_delete_yes(self):
+        self.add_plan(goal="Keep me")
+        self.add_plan()
+        page = self.text(self.post("/planner", {"action": "delete_yes", "plan": "2", "goal": self.GOAL}))
+        self.assertIn("Deleted &#39;%s&#39;." % self.GOAL, page)
+        self.assertEqual([p["goal"] for p in self.stored], ["Keep me"])
+
+    def test_delete_no(self):
+        self.add_plan()
+        page = self.text(self.post("/planner", {"action": "delete_no"}))
+        self.assertIn("Cancelled — nothing was deleted.", page)
+        self.assertEqual(len(self.stored), 1)
+
+    def test_delete_refused_if_plans_changed(self):
+        self.add_plan(goal="Different plan")
+        page = self.text(self.post("/planner", {"action": "delete_yes", "plan": "1", "goal": self.GOAL}))
+        self.assertIn("Your plans changed", page)
+        self.assertEqual(len(self.stored), 1)
+
+    # ----- safety -----
+
+    def test_button_from_another_website_is_refused(self):
+        self.add_plan()
+        r = self.post("/planner", {"action": "delete_yes", "plan": "1", "goal": self.GOAL}, origin="http://evil.example")
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(len(self.stored), 1)
+
+    def test_goal_html_is_shown_as_text(self):
+        self.add_plan(goal="<b>bold</b> goal")
+        page = self.text(self.get("/planner"))
+        self.assertNotIn("<b>bold</b>", page)
+        self.assertIn("&lt;b&gt;bold&lt;/b&gt;", page)
 
 
 if __name__ == "__main__":

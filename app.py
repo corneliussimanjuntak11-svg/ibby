@@ -15,6 +15,7 @@ import random
 import secrets
 import threading
 import time
+from datetime import date
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 from markdown_it import MarkdownIt
@@ -24,6 +25,9 @@ from guardrail import is_ib_related
 from command_terms import COMMAND_TERMS, SPELLING_VARIANTS, find_command_terms, explain_term
 from feedback import REMINDER, SKIP_WORDS, check_command_terms, get_feedback
 from quiz import generate_question, parse_question, generate_hint, record_result, get_mastery_level
+from planner import (load_plans, save_plans, generate_milestones_raw, parse_milestones,
+                     display_date, parse_index)
+from dates import parse_natural_date, format_natural_date
 
 HOST = "127.0.0.1"  # this computer only — never change this to 0.0.0.0
 PORT = 5050  # 5000 is used by macOS AirPlay Receiver
@@ -39,7 +43,7 @@ MENU = [
     ("explain", "Explain"),
     ("feedback", "Feedback"),
 ]
-BUILT_PAGES = {"quiz", "explain", "feedback"}
+BUILT_PAGES = {"quiz", "planner", "explain", "feedback"}
 
 CLAUDE_ERROR = "Sorry, I couldn't reach Claude right now. Please try again in a moment."
 
@@ -390,6 +394,179 @@ def quiz():
 
         state["attempt"] += 1
         return question_page(quiz_id, state, wrong_answer=answer, hint=hint)
+
+    abort(400)
+
+
+# ---------- Planner ----------
+#
+# Same steps as the terminal planner (planner.py):
+#   create: date check -> IB check -> "Is that right?" -> Claude makes the plan -> saved
+#   view:   every plan as a checklist (tick a step = mark_milestone)
+#   delete: "Are you sure?" first (= delete_plan)
+# Plans are saved in plans.json by planner.py's own load_plans / save_plans.
+
+DATE_HELP = ("I couldn't understand that date. Try something like 'May 5th 2026', 'May 5, 2026', "
+             "'5 May 2026', or 2026-05-05 (numeric-only dates like 5/5/2026 are ambiguous — "
+             "please spell out the month).")
+PLANNER_NOT_IB = ("ibby only plans IB-related goals — things like finishing a Math IA, "
+                  "or revising for a Biology exam.")
+PLANNER_UNCLEAR = "I couldn't quite tell if that's IB-related — could you rephrase it?"
+PLAN_UNREADABLE = "Hmm, I couldn't read that as a valid milestone plan."
+PLANS_CHANGED = "Your plans changed since this page was opened. Please try again."
+
+
+def plans_for_page():
+    """Turns the saved plans into what the page shows (like view_plans)."""
+    today = date.today()
+    shown = []
+    for plan in load_plans():
+        milestones = []
+        for m in plan.get("milestones", []):
+            due = parse_natural_date(m.get("due_date", ""))
+            milestones.append({
+                "title": m.get("title", "Untitled"),
+                "description": m.get("description", ""),
+                "hours": m.get("estimated_hours", "?"),
+                "due": display_date(m.get("due_date", "")),
+                "completed": bool(m.get("completed")),
+                "overdue": (not m.get("completed")) and due is not None and due < today,
+                "extension_reason": m.get("extension_reason", ""),
+            })
+        shown.append({
+            "goal": plan.get("goal", ""),
+            "deadline": display_date(plan.get("deadline", "")),
+            "milestones": milestones,
+            "done": sum(1 for m in milestones if m["completed"]),
+        })
+    return shown
+
+
+def planner_page(**extra):
+    defaults = {"step": "list", "goal": "", "deadline_text": ""}
+    defaults.update(extra)
+    return render_template("planner.html", plans=plans_for_page(), **defaults)
+
+
+def find_plan(plans, index_text, goal):
+    """
+    Finds a plan by its number on the page, and makes sure it is still the
+    same plan (same goal) — in case plans.json changed in the meantime.
+    """
+    idx = parse_index(index_text, len(plans))
+    if idx is None or plans[idx].get("goal") != goal:
+        return None
+    return idx
+
+
+@app.route("/planner", methods=["GET", "POST"])
+def planner():
+    if request.method == "GET":
+        return planner_page()
+
+    action = request.form.get("action")
+    goal = request.form.get("goal", "").strip()
+
+    # ----- Create, step 1: check the date, then the goal -----
+    if action == "create":
+        deadline_text = request.form.get("deadline", "").strip()
+        form = {"goal": goal, "deadline_text": deadline_text}
+
+        if not goal or not deadline_text:
+            return planner_page(message="Please type both a goal and a deadline.", **form)
+
+        deadline = parse_natural_date(deadline_text)
+        if deadline is None:
+            return planner_page(error=DATE_HELP, **form)
+        if deadline <= date.today():
+            return planner_page(error="That deadline needs to be in the future. Please try again.", **form)
+
+        try:
+            related = is_ib_related(goal)
+        except Exception:
+            log_claude_error("planner guardrail")
+            return planner_page(error=CLAUDE_ERROR, **form)
+        if related is None:
+            return planner_page(error=PLANNER_UNCLEAR, **form)
+        if related is False:
+            return planner_page(error=PLANNER_NOT_IB, **form)
+
+        return planner_page(step="confirm", goal=goal, deadline_iso=deadline.isoformat(),
+                            deadline_nice=format_natural_date(deadline))
+
+    # ----- Create, step 2: "Is that right?" -> No -----
+    if action == "change_date":
+        return planner_page(goal=goal, deadline_text=request.form.get("deadline_iso", ""))
+
+    # ----- Create, step 3: make the plan with Claude and save it -----
+    if action == "generate":
+        deadline = parse_natural_date(request.form.get("deadline_iso", ""))
+        if not goal or deadline is None or deadline <= date.today():
+            return planner_page(error="Something was missing — please fill in the form again.", goal=goal)
+        deadline_str = deadline.isoformat()
+        retry = {"step": "retry", "goal": goal, "deadline_iso": deadline_str,
+                 "deadline_nice": format_natural_date(deadline)}
+
+        try:
+            raw = generate_milestones_raw(goal, deadline_str)
+        except Exception:
+            log_claude_error("planner generate_milestones_raw")
+            return planner_page(error=CLAUDE_ERROR, **retry)
+
+        milestones = parse_milestones(raw)
+        if milestones is None or not all(isinstance(m, dict) for m in milestones):
+            return planner_page(error=PLAN_UNREADABLE, **retry)
+
+        # Saved exactly like create_plan() in planner.py.
+        for m in milestones:
+            m["completed"] = False
+        plans = load_plans()
+        plans.append({
+            "goal": goal,
+            "deadline": deadline_str,
+            "milestones": milestones,
+        })
+        save_plans(plans)
+        return planner_page(
+            success=(f"Plan saved! '{goal}' now has {len(milestones)} weekly milestones, "
+                     f"due by {format_natural_date(deadline)}."),
+            new_plan_number=len(plans))
+
+    # ----- Tick or untick a step (like mark_milestone) -----
+    if action == "toggle":
+        plans = load_plans()
+        pidx = find_plan(plans, request.form.get("plan", ""), goal)
+        if pidx is None:
+            return planner_page(error=PLANS_CHANGED)
+        milestones = plans[pidx]["milestones"]
+        midx = parse_index(request.form.get("milestone", ""), len(milestones))
+        if midx is None:
+            return planner_page(error=PLANS_CHANGED)
+        milestones[midx]["completed"] = not milestones[midx].get("completed", False)
+        save_plans(plans)
+        return redirect(url_for("planner") + f"#plan-{pidx + 1}", code=303)
+
+    # ----- Delete, step 1: "Are you sure?" -----
+    if action == "delete":
+        plans = load_plans()
+        pidx = find_plan(plans, request.form.get("plan", ""), goal)
+        if pidx is None:
+            return planner_page(error=PLANS_CHANGED)
+        return planner_page(step="confirm_delete", goal=goal, plan_number=pidx + 1)
+
+    # ----- Delete, step 2: yes -----
+    if action == "delete_yes":
+        plans = load_plans()
+        pidx = find_plan(plans, request.form.get("plan", ""), goal)
+        if pidx is None:
+            return planner_page(error=PLANS_CHANGED)
+        removed = plans.pop(pidx)
+        save_plans(plans)
+        return planner_page(success=f"Deleted '{removed['goal']}'.")
+
+    # ----- Delete, step 2: no -----
+    if action == "delete_no":
+        return planner_page(success="Cancelled — nothing was deleted.")
 
     abort(400)
 

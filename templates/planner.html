@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}Planner{% endblock %}
+
+{% macro working() %}
+  <p class="working" hidden>
+    <img class="mascot mascot-sm"
+         src="{{ url_for('static', filename='images/thinking.png') }}"
+         alt="ibby the owl thinking" width="90" height="78">
+    <span>Working on it… this can take a few seconds.</span>
+  </p>
+{% endmacro %}
+
+{% macro problem(text) %}
+  <div class="owl-message problem" role="alert">
+    <img class="mascot mascot-sm"
+         src="{{ url_for('static', filename='images/error.png') }}"
+         alt="ibby the owl looking puzzled" width="90" height="85">
+    <div><p>{{ text }}</p></div>
+  </div>
+{% endmacro %}
+
+{# A button that sends the goal + deadline on to the next step. #}
+{% macro plan_button(action, label, goal, deadline_iso, style="", show_working=False) %}
+  <form method="post" action="{{ url_for('planner') }}" class="button-form">
+    <input type="hidden" name="action" value="{{ action }}">
+    <input type="hidden" name="goal" value="{{ goal }}">
+    <input type="hidden" name="deadline_iso" value="{{ deadline_iso }}">
+    <button type="submit" class="{{ style }}">{{ label }}</button>
+    {% if show_working %}{{ working() }}{% endif %}
+  </form>
+{% endmacro %}
+
+{% block content %}
+<div class="page-title">
+  <img class="mascot mascot-md"
+       src="{{ url_for('static', filename='images/planner.png') }}"
+       alt="ibby the owl holding a calendar" width="110" height="102">
+  <h1>Planner</h1>
+</div>
+<p class="lead">Break a big goal into weekly steps.</p>
+
+{% if error %}{{ problem(error) }}{% endif %}
+{% if message %}<p class="message" role="status">{{ message }}</p>{% endif %}
+{% if success %}<p class="message success" role="status">{{ success }}</p>{% endif %}
+
+{# ---------- "Is that right?" ---------- #}
+{% if step == "confirm" %}
+<section class="card">
+  <h2>Check your deadline</h2>
+  <p><strong>Goal:</strong> {{ goal }}</p>
+  <p class="big-date">Got it: {{ deadline_nice }}. Is that right?</p>
+  <div class="choices">
+    {{ plan_button("generate", "Yes, make my plan", goal, deadline_iso, show_working=True) }}
+    {{ plan_button("change_date", "No, change the date", goal, deadline_iso, "secondary") }}
+  </div>
+</section>
+
+{# ---------- Plan couldn't be read / Claude unreachable ---------- #}
+{% elif step == "retry" %}
+<section class="card">
+  <p><strong>Goal:</strong> {{ goal }} · <strong>Deadline:</strong> {{ deadline_nice }}</p>
+  <div class="choices">
+    {{ plan_button("generate", "Try generating the plan again", goal, deadline_iso, show_working=True) }}
+    <a class="button-link secondary-link" href="{{ url_for('planner') }}">Cancel — no plan was saved</a>
+  </div>
+</section>
+
+{# ---------- "Are you sure?" before deleting ---------- #}
+{% elif step == "confirm_delete" %}
+<section class="card danger-card">
+  <h2>Delete this plan?</h2>
+  <p>Are you sure you want to delete <strong>‘{{ goal }}’</strong>? This can't be undone.</p>
+  <div class="choices">
+    <form method="post" action="{{ url_for('planner') }}" class="button-form">
+      <input type="hidden" name="action" value="delete_yes">
+      <input type="hidden" name="plan" value="{{ plan_number }}">
+      <input type="hidden" name="goal" value="{{ goal }}">
+      <button type="submit" class="danger">Yes, delete it</button>
+    </form>
+    <form method="post" action="{{ url_for('planner') }}" class="button-form">
+      <input type="hidden" name="action" value="delete_no">
+      <button type="submit" class="secondary">No, keep it</button>
+    </form>
+  </div>
+</section>
+
+{# ---------- Main page: new plan + saved plans ---------- #}
+{% else %}
+<section class="card">
+  <h2>Create a new plan</h2>
+  <form method="post" action="{{ url_for('planner') }}">
+    <input type="hidden" name="action" value="create">
+    <label for="goal">What's your goal?</label>
+    <input id="goal" name="goal" type="text" autocomplete="off"
+           placeholder="Example: Finish my Science lab report" value="{{ goal }}">
+    <label for="deadline" class="spaced">Deadline</label>
+    <p class="hint">For example: May 5th 2026, 5 May 2026 or 2026-05-05.</p>
+    <input id="deadline" name="deadline" type="text" autocomplete="off" value="{{ deadline_text }}">
+    <button type="submit">Next</button>
+    {{ working() }}
+  </form>
+</section>
+
+<h2 class="section-title">Your plans</h2>
+{% if not plans %}
+  <p class="empty">You don't have any saved plans yet. Create one above!</p>
+{% endif %}
+
+{% for plan in plans %}
+  {% set plan_number = loop.index %}
+  <section class="card plan{% if plan_number == new_plan_number %} plan-new{% endif %}" id="plan-{{ plan_number }}">
+    <div class="plan-head">
+      <div>
+        <h3>{{ plan.goal }}</h3>
+        <p class="plan-meta">Deadline: {{ plan.deadline }} · {{ plan.done }}/{{ plan.milestones|length }} done</p>
+      </div>
+      <form method="post" action="{{ url_for('planner') }}" class="button-form">
+        <input type="hidden" name="action" value="delete">
+        <input type="hidden" name="plan" value="{{ plan_number }}">
+        <input type="hidden" name="goal" value="{{ plan.goal }}">
+        <button type="submit" class="secondary small">Delete</button>
+      </form>
+    </div>
+
+    {% if plan.milestones %}
+    <div class="progress-bar" role="img"
+         aria-label="{{ plan.done }} of {{ plan.milestones|length }} steps done">
+      <span style="width: {{ (100 * plan.done / plan.milestones|length)|round|int }}%"></span>
+    </div>
+    {% endif %}
+
+    <ol class="checklist">
+      {% for m in plan.milestones %}
+        <li class="{% if m.completed %}done{% endif %}">
+          <form method="post" action="{{ url_for('planner') }}" class="button-form">
+            <input type="hidden" name="action" value="toggle">
+            <input type="hidden" name="plan" value="{{ plan_number }}">
+            <input type="hidden" name="goal" value="{{ plan.goal }}">
+            <input type="hidden" name="milestone" value="{{ loop.index }}">
+            <button type="submit" class="tick" aria-pressed="{{ 'true' if m.completed else 'false' }}"
+                    aria-label="{% if m.completed %}Mark ‘{{ m.title }}’ as not done{% else %}Mark ‘{{ m.title }}’ as done{% endif %}">
+              {% if m.completed %}✓{% endif %}
+            </button>
+          </form>
+          <div class="step">
+            <p class="step-title">{{ m.title }}</p>
+            <p class="step-meta">
+              Due {{ m.due }} · ~{{ m.hours }}h
+              {% if m.overdue %}<span class="overdue">OVERDUE — consider requesting an extension</span>{% endif %}
+            </p>
+            {% if m.description %}<div class="claude-text step-desc">{{ m.description|claude_markdown }}</div>{% endif %}
+            {% if m.extension_reason %}<p class="step-meta">Extended: {{ m.extension_reason }}</p>{% endif %}
+          </div>
+        </li>
+      {% endfor %}
+    </ol>
+  </section>
+{% endfor %}
+
+<p class="hint">To request an extension, use the terminal version: run <code>python3 planner.py</code>.</p>
+{% endif %}
+{% endblock %}

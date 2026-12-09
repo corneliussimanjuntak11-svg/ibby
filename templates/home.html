@@ -35,7 +35,8 @@
       <div class="home-card soon" aria-disabled="true">
         <h2>{{ label }}</h2>
         <p>{{ descriptions[endpoint] }}</p>
-        <span class="badge">Coming soon</span>
+        <span class="badge">Use the terminal version</span>
+        <p class="terminal-hint">Run <code>python3 {{ endpoint }}.py</code></p>
       </div>
     {% endif %}
   {% endfor %}

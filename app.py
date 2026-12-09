@@ -11,6 +11,11 @@ All the real work is done by your existing modules; this file just turns
 their functions into web pages.
 """
 
+import random
+import secrets
+import threading
+import time
+
 from flask import Flask, abort, redirect, render_template, request, url_for
 from markdown_it import MarkdownIt
 from markupsafe import Markup, escape
@@ -18,6 +23,7 @@ from markupsafe import Markup, escape
 from guardrail import is_ib_related
 from command_terms import COMMAND_TERMS, SPELLING_VARIANTS, find_command_terms, explain_term
 from feedback import REMINDER, SKIP_WORDS, check_command_terms, get_feedback
+from quiz import generate_question, parse_question, generate_hint, record_result, get_mastery_level
 
 HOST = "127.0.0.1"  # this computer only — never change this to 0.0.0.0
 PORT = 5050  # 5000 is used by macOS AirPlay Receiver
@@ -33,7 +39,7 @@ MENU = [
     ("explain", "Explain"),
     ("feedback", "Feedback"),
 ]
-BUILT_PAGES = {"explain", "feedback"}
+BUILT_PAGES = {"quiz", "explain", "feedback"}
 
 CLAUDE_ERROR = "Sorry, I couldn't reach Claude right now. Please try again in a moment."
 
@@ -181,6 +187,209 @@ def explain():
 
         context["results"] = [(term.upper(), explanation)]
         return render_template("explain.html", **context)
+
+    abort(400)
+
+
+# ---------- Quiz ----------
+#
+# Steps, like the terminal version (run_quiz in quiz.py):
+#   start form -> question (up to 3 tries, hint after a wrong answer,
+#   50/50 offer on the 3rd try) -> explanation + progress.
+#
+# The question (including the correct letter) is kept ONLY here on the
+# server, in memory. The page just carries a random quiz id. The quiz is
+# deleted as soon as it ends, and anything left unfinished is cleared after
+# QUIZ_MAX_AGE seconds or when the server stops.
+
+LETTERS = ("A", "B", "C", "D")
+MAX_ATTEMPTS = 3
+MATH_SUBJECTS = ("mathematics", "math")
+MATH_TYPES = ("Standard", "Extended")
+QUIZ_MAX_AGE = 2 * 60 * 60  # 2 hours
+
+QUIZ_NOT_IB = "I'm here to help with your IB studies. Try asking me something related to your coursework!"
+QUIZ_INCOMPLETE = "Sorry, that question came out incomplete. Please try again for a new one."
+QUIZ_GONE = "That quiz has already finished or expired. Start a new question below."
+
+_quizzes = {}
+_quizzes_lock = threading.Lock()
+
+
+def _forget_old_quizzes():
+    """Removes quizzes that were left unfinished for too long."""
+    cutoff = time.time() - QUIZ_MAX_AGE
+    for quiz_id in [q for q, state in _quizzes.items() if state["created"] < cutoff]:
+        del _quizzes[quiz_id]
+
+
+def store_quiz(state):
+    with _quizzes_lock:
+        _forget_old_quizzes()
+        quiz_id = secrets.token_urlsafe(16)
+        state["created"] = time.time()
+        _quizzes[quiz_id] = state
+    return quiz_id
+
+
+def get_quiz(quiz_id):
+    with _quizzes_lock:
+        return _quizzes.get(quiz_id or "")
+
+
+def end_quiz(quiz_id):
+    with _quizzes_lock:
+        _quizzes.pop(quiz_id, None)
+
+
+def question_is_complete(q):
+    """True if Claude's reply had every line the quiz needs."""
+    needed = ("question", "A", "B", "C", "D", "correct", "explanation")
+    return all(q.get(key) for key in needed) and q["correct"] in LETTERS
+
+
+def is_math(subject):
+    return subject.strip().lower() in MATH_SUBJECTS
+
+
+def quiz_page(step, **extra):
+    return render_template("quiz.html", step=step, math_subjects=MATH_SUBJECTS,
+                           math_types=MATH_TYPES, **extra)
+
+
+def question_page(quiz_id, state, **extra):
+    """Shows the question. Only the question and option texts are sent — never the answer."""
+    q = state["q"]
+    options = [(letter, q[letter]) for letter in LETTERS if letter not in state["removed"]]
+    return quiz_page(
+        "question",
+        quiz_id=quiz_id,
+        subject=state["subject"],
+        topic=state["topic"],
+        math_type=state["math_type"],
+        question=q["question"],
+        options=options,
+        attempt=state["attempt"],
+        max_attempts=MAX_ATTEMPTS,
+        offer_lifeline=(state["attempt"] == MAX_ATTEMPTS and not state["lifeline_used"]),
+        **extra,
+    )
+
+
+def finish_quiz(quiz_id, state, is_correct):
+    """Ends the quiz: records the result, then shows the explanation and progress."""
+    q = state["q"]
+    end_quiz(quiz_id)  # the answer is no longer kept anywhere on the server
+
+    progress = None
+    try:
+        stats, streak = record_result(state["subject"], state["topic"], is_correct, state["math_type"])
+        progress = {
+            "correct": stats["correct"],
+            "attempted": stats["attempted"],
+            "streak": streak,
+            "mastery": get_mastery_level(stats["correct"], stats["attempted"]),
+        }
+    except Exception:
+        app.logger.exception("Could not save quiz progress")
+
+    return quiz_page(
+        "done",
+        is_correct=is_correct,
+        correct_letter=q["correct"],
+        correct_text=q[q["correct"]],
+        explanation=q["explanation"],
+        subject=state["subject"],
+        topic=state["topic"],
+        math_type=state["math_type"],
+        progress=progress,
+    )
+
+
+@app.route("/quiz", methods=["GET", "POST"])
+def quiz():
+    if request.method == "GET":
+        return quiz_page("start", subject="", topic="", math_type="")
+
+    action = request.form.get("action")
+
+    # ----- Make a new question -----
+    if action == "start":
+        subject = request.form.get("subject", "").strip()
+        topic = request.form.get("topic", "").strip()
+        math_type = request.form.get("math_type", "").strip().capitalize()
+        form = {"subject": subject, "topic": topic, "math_type": math_type}
+
+        if not subject or not topic:
+            return quiz_page("start", message="Please type both a subject and a topic.", **form)
+
+        if is_math(subject):
+            if math_type not in MATH_TYPES:
+                return quiz_page("start", message="Please choose Standard or Extended for Mathematics.", **form)
+        else:
+            math_type = None
+            form["math_type"] = ""
+
+        try:
+            # generate_question runs the IB guardrail (is_ib_related) first.
+            raw = generate_question(subject, topic, math_type)
+        except Exception:
+            log_claude_error("quiz generate_question")
+            return quiz_page("start", error=CLAUDE_ERROR, **form)
+
+        if raw is None:
+            return quiz_page("start", error=QUIZ_NOT_IB, **form)
+
+        q = parse_question(raw)
+        if not question_is_complete(q):
+            return quiz_page("start", error=QUIZ_INCOMPLETE, **form)
+
+        state = {
+            "subject": subject,
+            "topic": topic,
+            "math_type": math_type,
+            "q": q,
+            "attempt": 1,
+            "removed": set(),
+            "lifeline_used": False,
+        }
+        quiz_id = store_quiz(state)
+        return question_page(quiz_id, state)
+
+    # Everything below needs a quiz that is still running.
+    quiz_id = request.form.get("quiz_id", "")
+    state = get_quiz(quiz_id)
+    if state is None:
+        return quiz_page("start", subject="", topic="", math_type="", error=QUIZ_GONE)
+
+    # ----- 50/50 on the 3rd try: remove two wrong options -----
+    if action == "lifeline":
+        if state["attempt"] == MAX_ATTEMPTS and not state["lifeline_used"]:
+            wrong_letters = [l for l in LETTERS if l != state["q"]["correct"]]
+            state["removed"] = set(random.sample(wrong_letters, 2))
+            state["lifeline_used"] = True
+        return question_page(quiz_id, state, lifeline_note=True)
+
+    # ----- An answer button -----
+    if action == "answer":
+        answer = request.form.get("answer", "").strip().upper()
+        if answer not in LETTERS or answer in state["removed"]:
+            return question_page(quiz_id, state)
+
+        if answer == state["q"]["correct"]:
+            return finish_quiz(quiz_id, state, True)
+
+        if state["attempt"] >= MAX_ATTEMPTS:
+            return finish_quiz(quiz_id, state, False)
+
+        try:
+            hint = generate_hint(state["q"], answer)
+        except Exception:
+            log_claude_error("quiz generate_hint")
+            hint = None
+
+        state["attempt"] += 1
+        return question_page(quiz_id, state, wrong_answer=answer, hint=hint)
 
     abort(400)
 

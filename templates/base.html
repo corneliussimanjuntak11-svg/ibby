@@ -17,7 +17,7 @@
                class="{% if request.endpoint == endpoint %}active{% endif %}"
                {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ label }}</a>
           {% else %}
-            <span class="soon" title="Coming soon">{{ label }}</span>
+            <span class="soon" title="Use the terminal version: run python3 {{ endpoint }}.py">{{ label }}</span>
           {% endif %}
         {% endfor %}
       </nav>

@@ -29,7 +29,11 @@ class IbbyTestCase(unittest.TestCase):
             "is_ib_related": web.is_ib_related,
             "explain_term": web.explain_term,
             "get_feedback": web.get_feedback,
+            "generate_question": web.generate_question,
+            "generate_hint": web.generate_hint,
+            "record_result": web.record_result,
         }
+        web._quizzes.clear()
         self.set_guardrail(True)
         web.explain_term = lambda term: self._record("explain_term", term, f"FAKE EXPLANATION OF {term}")
         self.set_feedback_reply("**Strengths**\n1. \"more jobs\" — clear reason.")
@@ -122,10 +126,11 @@ class LayoutTests(IbbyTestCase):
         self.assertIn("Hi, what do you want to work on?", page)
         for label in ("Quiz", "Planner", "Explain", "Feedback"):
             self.assertIn(f"<h2>{label}</h2>", page)
-        # Built pages are clickable cards; the others say "Coming soon".
+        # Built pages are clickable cards; the others say "Use the terminal version".
+        self.assertIn('<a class="home-card" href="/quiz">', page)
         self.assertIn('<a class="home-card" href="/explain">', page)
         self.assertIn('<a class="home-card" href="/feedback">', page)
-        self.assertEqual(page.count("Coming soon</span>"), 2)
+        self.assertEqual(page.count("Use the terminal version</span>"), 1)
 
     def test_menu_shows_all_four_pages(self):
         page = self.text(self.get("/explain"))
@@ -372,6 +377,238 @@ class FeedbackTests(IbbyTestCase):
 
     def test_button_from_another_website_is_refused(self):
         r = self.post("/feedback", {"action": "send", "draft": self.DRAFT, "task": ""}, origin="http://evil.example")
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.calls, [])
+
+
+def fake_question(correct="C", missing=None):
+    """Claude's quiz reply in the format generate_question asks for."""
+    lines = {
+        "QUESTION": "Which gas do plants take in for photosynthesis?",
+        "A": "Oxygen",
+        "B": "Nitrogen",
+        "C": "Carbon dioxide",
+        "D": "Helium",
+        "CORRECT": correct,
+        "EXPLANATION": "SECRET-EXPLANATION plants absorb CO2.",
+    }
+    return "\n".join(f"{k}: {v}" for k, v in lines.items() if k != missing)
+
+
+class QuizTests(IbbyTestCase):
+    START = {"subject": "Science", "topic": "Photosynthesis", "math_type": ""}
+
+    def setUp(self):
+        super().setUp()
+        self.set_question(fake_question())
+        web.generate_hint = lambda q, wrong: self._record("generate_hint", wrong, f"FAKE HINT about {wrong}")
+        self.saved = []
+        def fake_record(subject, topic, correct, math_type=None):
+            self.saved.append((subject, topic, correct, math_type))
+            return {"correct": 3, "attempted": 4}, 2
+        web.record_result = fake_record
+
+    def set_question(self, raw):
+        web.generate_question = lambda subject, topic, math_type=None: self._record(
+            "generate_question", (subject, topic, math_type), raw)
+
+    def start(self, **fields):
+        data = {"action": "start", **self.START, **fields}
+        return self.post("/quiz", data)
+
+    def quiz_id(self, page):
+        import re
+        return re.search(r'name="quiz_id" value="([^"]+)"', page).group(1)
+
+    def answer(self, quiz_id, letter):
+        return self.text(self.post("/quiz", {"action": "answer", "quiz_id": quiz_id, "answer": letter}))
+
+    # ----- start form -----
+
+    def test_start_page(self):
+        page = self.text(self.get("/quiz"))
+        self.assertIn("images/quiz.png", page)
+        self.assertIn('aria-current="page">Quiz</a>', page)
+        self.assertIn('value="Standard"', page)
+        self.assertIn('value="Extended"', page)
+
+    def test_empty_subject_or_topic(self):
+        page = self.text(self.start(subject="", topic="Cells"))
+        self.assertIn("Please type both a subject and a topic.", page)
+        self.assertEqual(self.calls, [])
+
+    def test_mathematics_needs_a_level(self):
+        page = self.text(self.start(subject="Mathematics", topic="Algebra", math_type=""))
+        self.assertIn("Please choose Standard or Extended", page)
+        self.assertEqual(self.calls, [])
+        self.start(subject="math", topic="Algebra", math_type="Extended")
+        self.assertEqual(self.calls[-1], ("generate_question", ("math", "Algebra", "Extended")))
+
+    def test_other_subjects_ignore_the_level(self):
+        self.start(math_type="Extended")
+        self.assertEqual(self.calls, [("generate_question", ("Science", "Photosynthesis", None))])
+
+    def test_not_ib(self):
+        self.set_question(None)
+        page = self.text(self.start(subject="Cooking", topic="Pasta"))
+        self.assertIn("I&#39;m here to help with your IB studies", page)
+        self.assertIn("images/error.png", page)
+        self.assertEqual(web._quizzes, {})
+
+    def test_claude_error_is_friendly(self):
+        def broken(subject, topic, math_type=None):
+            raise RuntimeError("SECRET-INTERNAL-DETAIL")
+        web.generate_question = broken
+        page = self.text(self.start())
+        self.assertIn("couldn&#39;t reach Claude", page)
+        self.assertNotIn("SECRET-INTERNAL-DETAIL", page)
+        self.assertIn("images/error.png", page)
+
+    def test_missing_line_is_friendly(self):
+        for raw in (fake_question(missing="D"), fake_question(missing="CORRECT"),
+                    fake_question(correct="E"), "Sorry, I can't do that."):
+            self.set_question(raw)
+            page = self.text(self.start())
+            self.assertIn("that question came out incomplete", page)
+            self.assertIn("images/error.png", page)
+        self.assertEqual(web._quizzes, {})
+
+    # ----- the answer stays on the server -----
+
+    def test_correct_answer_never_in_page_before_it_is_chosen(self):
+        import re
+        pages = []
+        for letter in ("A", "B", "C", "D"):
+            self.set_question(fake_question(correct=letter))
+            r = self.start()
+            self.assertNotIn("Set-Cookie", r.headers)
+            page = self.text(r)
+            self.assertNotIn("SECRET-EXPLANATION", page)
+            pages.append(re.sub(r'name="quiz_id" value="[^"]+"', "", page))
+        # The page is exactly the same whichever letter is correct,
+        # so nothing in it can give the answer away.
+        self.assertEqual(len(set(pages)), 1)
+
+    def test_after_wrong_answer_and_5050_the_page_still_hides_the_answer(self):
+        page = self.text(self.start())
+        qid = self.quiz_id(page)
+        page = self.answer(qid, "A")
+        self.assertNotIn("SECRET-EXPLANATION", page)
+        self.assertNotIn("Carbon dioxide</strong>", page)
+
+    # ----- answering -----
+
+    def test_correct_first_try(self):
+        qid = self.quiz_id(self.text(self.start()))
+        page = self.answer(qid, "C")
+        self.assertIn("Correct!", page)
+        self.assertIn("images/celebrate.png", page)
+        self.assertIn("SECRET-EXPLANATION", page)
+        self.assertIn("3/4 correct", page)
+        self.assertIn("Current streak", page)
+        self.assertIn("Improving", page)  # 3/4 = 0.75
+        self.assertEqual(self.saved, [("Science", "Photosynthesis", True, None)])
+        self.assertNotIn("generate_hint", self.claude_calls())
+
+    def test_quiz_is_cleared_when_it_ends(self):
+        qid = self.quiz_id(self.text(self.start()))
+        self.assertIn(qid, web._quizzes)
+        self.answer(qid, "C")
+        self.assertEqual(web._quizzes, {})
+        page = self.answer(qid, "C")
+        self.assertIn("already finished or expired", page)
+        self.assertEqual(len(self.saved), 1)
+
+    def test_wrong_answer_gives_hint(self):
+        qid = self.quiz_id(self.text(self.start()))
+        page = self.answer(qid, "A")
+        self.assertIn("Not quite.", page)
+        self.assertIn("FAKE HINT about A", page)
+        self.assertIn("images/encourage.png", page)
+        self.assertIn("Try 2 of 3", page)
+        self.assertNotIn("Use 50/50", page)
+        self.assertEqual(self.saved, [])
+
+    def test_5050_offered_only_on_third_try(self):
+        qid = self.quiz_id(self.text(self.start()))
+        self.answer(qid, "A")
+        page = self.answer(qid, "B")
+        self.assertIn("Try 3 of 3", page)
+        self.assertIn("Use 50/50", page)
+
+    def test_5050_removes_two_wrong_options(self):
+        qid = self.quiz_id(self.text(self.start()))
+        self.answer(qid, "A")
+        self.answer(qid, "B")
+        page = self.text(self.post("/quiz", {"action": "lifeline", "quiz_id": qid}))
+        self.assertIn("50/50 used!", page)
+        self.assertNotIn("Use 50/50", page)
+        self.assertEqual(page.count('name="answer"'), 2)
+        self.assertIn("Carbon dioxide", page)
+        removed = web._quizzes[qid]["removed"]
+        self.assertEqual(len(removed), 2)
+        self.assertNotIn("C", removed)
+        # A removed option can't be chosen.
+        page = self.answer(qid, sorted(removed)[0])
+        self.assertIn("Try 3 of 3", page)
+        self.assertEqual(self.saved, [])
+
+    def test_5050_not_allowed_before_third_try(self):
+        qid = self.quiz_id(self.text(self.start()))
+        self.post("/quiz", {"action": "lifeline", "quiz_id": qid})
+        self.assertEqual(web._quizzes[qid]["removed"], set())
+
+    def test_three_wrong_answers_reveal_the_answer(self):
+        qid = self.quiz_id(self.text(self.start()))
+        self.answer(qid, "A")
+        self.answer(qid, "B")
+        page = self.answer(qid, "D")
+        self.assertIn("The correct answer was <strong>C: Carbon dioxide</strong>", page)
+        self.assertIn("SECRET-EXPLANATION", page)
+        self.assertIn("images/encourage.png", page)
+        self.assertEqual(self.saved, [("Science", "Photosynthesis", False, None)])
+        self.assertEqual(self.claude_calls().count("generate_hint"), 2)
+        self.assertEqual(web._quizzes, {})
+
+    def test_invalid_letter_is_ignored(self):
+        qid = self.quiz_id(self.text(self.start()))
+        page = self.answer(qid, "E")
+        self.assertIn("Try 1 of 3", page)
+        self.assertNotIn("generate_hint", self.claude_calls())
+
+    def test_hint_failure_still_lets_you_try_again(self):
+        def broken(q, wrong):
+            raise RuntimeError("SECRET-INTERNAL-DETAIL")
+        web.generate_hint = broken
+        qid = self.quiz_id(self.text(self.start()))
+        page = self.answer(qid, "A")
+        self.assertIn("couldn't get a hint right now", page)
+        self.assertNotIn("SECRET-INTERNAL-DETAIL", page)
+        self.assertIn("Try 2 of 3", page)
+
+    def test_progress_save_failure_is_friendly(self):
+        def broken(*args, **kwargs):
+            raise OSError("disk full")
+        web.record_result = broken
+        qid = self.quiz_id(self.text(self.start()))
+        page = self.answer(qid, "C")
+        self.assertIn("Correct!", page)
+        self.assertIn("couldn't save your progress", page)
+
+    def test_old_unfinished_quizzes_are_forgotten(self):
+        qid = self.quiz_id(self.text(self.start()))
+        web._quizzes[qid]["created"] -= web.QUIZ_MAX_AGE + 1
+        self.start()
+        self.assertNotIn(qid, web._quizzes)
+
+    def test_math_level_is_kept_for_next_question(self):
+        qid = self.quiz_id(self.text(self.start(subject="Mathematics", topic="Algebra", math_type="Standard")))
+        page = self.answer(qid, "C")
+        self.assertEqual(self.saved, [("Mathematics", "Algebra", True, "Standard")])
+        self.assertIn('name="math_type" value="Standard"', page)
+
+    def test_button_from_another_website_is_refused(self):
+        r = self.post("/quiz", {"action": "start", **self.START}, origin="http://evil.example")
         self.assertEqual(r.status_code, 403)
         self.assertEqual(self.calls, [])
 
